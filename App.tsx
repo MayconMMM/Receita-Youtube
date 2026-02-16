@@ -21,7 +21,8 @@ import {
   ChevronRight,
   Sun,
   Moon,
-  Check
+  Check,
+  Edit2
 } from 'lucide-react';
 import { 
   AreaChart, 
@@ -43,7 +44,6 @@ const STORAGE_CHANNELS_KEY = 'yt_revenue_channels_v2';
 const STORAGE_ENTRIES_KEY = 'yt_revenue_entries_v2';
 const STORAGE_THEME_KEY = 'yt_revenue_theme';
 
-// Paleta expandida com 24 cores de alto contraste para evitar repetição em muitos canais
 const COLOR_OPTIONS = [
   '#ef4444', '#f97316', '#f59e0b', '#eab308', '#84cc16', '#22c55e', 
   '#10b981', '#14b8a6', '#06b6d4', '#0ea5e9', '#3b82f6', '#6366f1', 
@@ -93,6 +93,7 @@ const App: React.FC = () => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAddChannelOpen, setIsAddChannelOpen] = useState(false);
   const [isEntryModalOpen, setIsEntryModalOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const [viewType, setViewType] = useState<'Diário' | 'Semanal' | 'Mensal'>('Diário');
   const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
@@ -100,6 +101,8 @@ const App: React.FC = () => {
   const [entryDate, setEntryDate] = useState(new Date().toISOString().split('T')[0]);
   const [selectedChannelId, setSelectedChannelId] = useState('');
   const [amountInput, setAmountInput] = useState('');
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -276,8 +279,8 @@ const App: React.FC = () => {
         country: channel.country,
         imageUrl: channel.imageUrl 
       };
-    }).filter(d => d.value > 0);
-  }, [entries, channels, filterDate]);
+    });
+  }, [entries, filterDate, channels]);
 
   const addChannel = (data: { name: string, country: string, countryCode: string, imageUrl: string, color: string }) => {
     const newChannel: Channel = {
@@ -291,18 +294,44 @@ const App: React.FC = () => {
     setIsAddChannelOpen(false);
   };
 
-  const addEntry = () => {
+  const saveEntry = () => {
     if (!selectedChannelId || !amountInput) return;
-    const newEntry: RevenueEntry = {
-      id: crypto.randomUUID(),
-      channelId: selectedChannelId,
-      amountUsd: parseFloat(amountInput),
-      date: entryDate,
-      exchangeRate: currentRate
-    };
-    setEntries([...entries, newEntry]);
+    
+    if (editingEntryId) {
+      setEntries(entries.map(e => e.id === editingEntryId ? {
+        ...e,
+        channelId: selectedChannelId,
+        amountUsd: parseFloat(amountInput),
+        date: entryDate
+      } : e));
+    } else {
+      const newEntry: RevenueEntry = {
+        id: crypto.randomUUID(),
+        channelId: selectedChannelId,
+        amountUsd: parseFloat(amountInput),
+        date: entryDate,
+        exchangeRate: currentRate
+      };
+      setEntries([...entries, newEntry]);
+    }
+    
     setAmountInput('');
+    setEditingEntryId(null);
     setIsEntryModalOpen(false);
+  };
+
+  const deleteEntry = (id: string) => {
+    if (window.confirm('Tem certeza que deseja excluir este lançamento?')) {
+      setEntries(entries.filter(e => e.id !== id));
+    }
+  };
+
+  const startEditEntry = (entry: RevenueEntry) => {
+    setEditingEntryId(entry.id);
+    setSelectedChannelId(entry.channelId);
+    setAmountInput(entry.amountUsd.toString());
+    setEntryDate(entry.date);
+    setIsEntryModalOpen(true);
   };
 
   const getCountryCode = (countryName: string) => {
@@ -366,10 +395,17 @@ const App: React.FC = () => {
           </button>
 
           <button 
-            onClick={() => setIsEntryModalOpen(true)}
+            onClick={() => { setEditingEntryId(null); setAmountInput(''); setIsEntryModalOpen(true); }}
             className="flex items-center gap-2 bg-[#10b981] text-black px-5 py-2.5 rounded-xl font-black text-xs hover:brightness-110 active:scale-95 transition-all shadow-md shadow-emerald-500/10"
           >
             <PlusCircle size={18} /> LANÇAR RECEITA
+          </button>
+
+          <button 
+            onClick={() => setIsHistoryOpen(true)}
+            className={`flex items-center gap-2 px-5 py-2.5 rounded-xl border font-black text-xs transition-all ${theme === 'dark' ? 'bg-[#111827] border-slate-800 text-slate-400 hover:text-white' : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'}`}
+          >
+            <History size={18} /> HISTÓRICO
           </button>
 
           <div className={`flex items-center gap-2 px-3 py-2 rounded-xl border ${colors.card}`}>
@@ -464,9 +500,9 @@ const App: React.FC = () => {
                 type="text" 
                 value={manualRateInput}
                 onChange={(e) => {
-                  setManualRateInput(e.target.value);
                   const val = parseFloat(e.target.value);
                   if (!isNaN(val)) setCurrentRate(val);
+                  setManualRateInput(e.target.value);
                 }}
                 className={`w-full border rounded-xl px-4 py-2.5 text-xs outline-none font-black transition-all ${colors.input} focus:border-[#10b981] focus:ring-4 focus:ring-[#10b981]/5`}
                 placeholder="Ajuste manual..."
@@ -636,15 +672,16 @@ const App: React.FC = () => {
         </div>
       </div>
 
-      {/* MODAL LANÇAMENTO */}
+      {/* MODAL LANÇAMENTO (EDITAR/CRIAR) */}
       {isEntryModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-300">
            <div className={`border w-full max-w-md rounded-[2.5rem] shadow-2xl overflow-hidden animate-in zoom-in duration-300 ${colors.card}`}>
              <div className={`p-6 border-b flex justify-between items-center ${colors.border} ${theme === 'dark' ? 'bg-[#161b22]/40' : 'bg-slate-50'}`}>
                <h2 className={`text-base font-black flex items-center gap-3 uppercase tracking-wider ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
-                 <PlusCircle size={20} className="text-[#10b981]" /> Novo Lançamento
+                 {editingEntryId ? <Edit2 size={20} className="text-[#10b981]" /> : <PlusCircle size={20} className="text-[#10b981]" />}
+                 {editingEntryId ? 'Editar Lançamento' : 'Lançar Receita'}
                </h2>
-               <button onClick={() => setIsEntryModalOpen(false)} className={`p-2 rounded-xl text-slate-500 transition-all ${theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-200'}`}>
+               <button onClick={() => { setIsEntryModalOpen(false); setEditingEntryId(null); }} className={`p-2 rounded-xl text-slate-500 transition-all ${theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-200'}`}>
                  <X size={20} />
                </button>
              </div>
@@ -729,14 +766,72 @@ const App: React.FC = () => {
                 </div>
 
                 <button 
-                  onClick={addEntry}
+                  onClick={saveEntry}
                   disabled={!selectedChannelId || !amountInput}
                   className="w-full bg-[#10b981] text-black font-black py-6 rounded-2xl text-sm hover:brightness-110 active:scale-95 transition-all shadow-2xl shadow-emerald-500/30 disabled:opacity-20 disabled:grayscale"
                 >
-                  SALVAR NO HISTÓRICO
+                  {editingEntryId ? 'ATUALIZAR LANÇAMENTO' : 'SALVAR NO HISTÓRICO'}
                 </button>
              </div>
            </div>
+        </div>
+      )}
+
+      {/* MODAL HISTÓRICO */}
+      {isHistoryOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 animate-in fade-in duration-300">
+          <div className={`border-2 w-full max-w-2xl rounded-[2.5rem] shadow-2xl flex flex-col max-h-[85vh] overflow-hidden animate-in zoom-in ${colors.card}`}>
+            <div className={`p-8 border-b-2 flex justify-between items-center ${colors.border} ${theme === 'dark' ? 'bg-[#161b22]/40' : 'bg-slate-50'}`}>
+               <h2 className={`text-lg font-black flex items-center gap-3 uppercase tracking-wider ${theme === 'dark' ? 'text-white' : 'text-slate-900'}`}>
+                 <History size={22} className="text-[#10b981]" /> Histórico de Lançamentos
+               </h2>
+               <button onClick={() => setIsHistoryOpen(false)} className={`p-3 rounded-xl text-slate-500 transition-all ${theme === 'dark' ? 'bg-slate-800/50 hover:bg-slate-800' : 'bg-slate-200 hover:bg-slate-300'}`}>
+                 <X size={22} />
+               </button>
+            </div>
+
+            <div className="flex-1 p-8 overflow-y-auto custom-scrollbar">
+              {entries.length > 0 ? (
+                <div className="space-y-3">
+                  {[...entries].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(entry => {
+                    const channel = channels.find(c => c.id === entry.channelId);
+                    return (
+                      <div key={entry.id} className={`p-4 rounded-2xl border flex items-center justify-between group transition-all ${theme === 'dark' ? 'bg-[#0d1117] border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-slate-300 shadow-sm'}`}>
+                        <div className="flex items-center gap-4">
+                          <div className="w-10 h-10 rounded-lg bg-slate-800 flex items-center justify-center overflow-hidden border border-slate-700">
+                            {channel?.imageUrl ? <img src={channel.imageUrl} className="w-full h-full object-cover" alt="" /> : <BarChart3 size={20} className="text-slate-500" />}
+                          </div>
+                          <div>
+                            <p className="text-xs font-black uppercase tracking-tight">{channel?.name || 'Canal Excluído'}</p>
+                            <p className="text-[10px] text-slate-500 font-bold">{new Date(entry.date).toLocaleDateString('pt-BR')}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-6">
+                          <div className="text-right">
+                            <p className="text-sm font-black text-[#10b981]">$ {entry.amountUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })}</p>
+                            <p className="text-[10px] text-slate-500 font-bold">R$ {(entry.amountUsd * entry.exchangeRate).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</p>
+                          </div>
+                          <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button onClick={() => { setIsHistoryOpen(false); startEditEntry(entry); }} className="p-2 rounded-lg bg-slate-800/50 text-slate-400 hover:text-white hover:bg-slate-700">
+                              <Edit2 size={16} />
+                            </button>
+                            <button onClick={() => deleteEntry(entry.id)} className="p-2 rounded-lg bg-red-950/20 text-red-500/60 hover:text-red-500 hover:bg-red-500/10">
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center opacity-30 py-20">
+                  <History size={64} className="mb-4" />
+                  <p className="text-sm font-black uppercase tracking-widest">Nenhum lançamento encontrado</p>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -797,7 +892,7 @@ const App: React.FC = () => {
         </div>
       )}
 
-      {/* ADD CHANNEL MODAL - MELHORIA NO SELETOR DE CORES */}
+      {/* ADD CHANNEL MODAL */}
       {isAddChannelOpen && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/95 backdrop-blur-md p-4 animate-in slide-in-from-bottom-8 duration-500">
           <div className="bg-white text-slate-900 w-full max-w-md rounded-[2.5rem] overflow-hidden shadow-2xl animate-in zoom-in border-4 border-slate-100">
@@ -824,7 +919,7 @@ const App: React.FC = () => {
               }} className="space-y-6">
                 <div className="space-y-2">
                    <label className="text-[11px] font-black text-slate-500 uppercase tracking-widest ml-1">Nome Identificador</label>
-                   <input name="name" required placeholder="Ex: Canal de Games" className="w-full bg-slate-100 border-2 border-transparent rounded-2xl px-6 py-4 font-black text-base outline-none shadow-inner focus:border-[#10b981] focus:bg-white transition-all" />
+                   <input name="name" required placeholder="Ex: Canal Principal" className="w-full bg-slate-100 border-2 border-transparent rounded-2xl px-6 py-4 font-black text-base outline-none shadow-inner focus:border-[#10b981] focus:bg-white transition-all" />
                 </div>
                 
                 <div className="space-y-2">
